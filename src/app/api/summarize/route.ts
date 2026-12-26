@@ -6,8 +6,24 @@ import { YouTubeTranscriptApi } from 'youtube-transcript-api-js'
 import axios from 'axios'
 import { downloadAudioBuffer } from '@/lib/audio'
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '')
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" })
+// Guard: if GEMINI_API_KEY is missing, fail fast with a clear error
+const geminiApiKey = process.env.GEMINI_API_KEY
+if (!geminiApiKey) {
+  // This module will throw on first generateContent call; we surface a friendly error instead.
+  // The route will still accept requests and return 503 instead of 500 with a stack trace.
+}
+
+/**
+ * Helper: create a Gemini model only when the key is present.
+ * Used inside the POST handler so the error surfaces at request time, not import time.
+ */
+function getModel() {
+  const key = process.env.GEMINI_API_KEY
+  if (!key) {
+    throw new Error('GEMINI_API_KEY is not configured. Set it in the environment (Vercel/Netlify/etc.) and redeploy.')
+  }
+  return new GoogleGenerativeAI(key).getGenerativeModel({ model: 'gemini-2.5-flash' })
+}
 
 const SCRAPINGBEE_API_URL = 'https://api.scrapingbee.com/v1/'
 
@@ -50,7 +66,7 @@ export async function POST(req: NextRequest) {
       transcriptText = fetchedTranscript.toRawData().map((t: any) => t.text).join(' ')
     } catch (err) {
       console.warn('Native transcript fetch failed, trying ScrapingBee...')
-      
+
       // Fallback: ScrapingBee (using free trial credits if provided)
       if (process.env.PROXY_API_KEY) {
         try {
@@ -71,6 +87,12 @@ export async function POST(req: NextRequest) {
     let summary = ''
     if (transcriptText && !transcriptText.includes('failed')) {
       // 3a. Summarization from Text
+      let model
+      try {
+        model = getModel()
+      } catch (modelErr: any) {
+        return NextResponse.json({ error: modelErr.message }, { status: 503 })
+      }
       const prompt = `Summarize this YouTube transcript into 3 key takeaways and a 5-bullet detailed breakdown. Use Markdown.\n\nTranscript: ${transcriptText}`
       const result = await model.generateContent(prompt)
       summary = result.response.text()
@@ -78,6 +100,7 @@ export async function POST(req: NextRequest) {
       // 3b. Fallback: Summarization from Audio (STT)
       console.log('Transcript missing, falling back to Audio STT...')
       try {
+        const model = getModel()
         const audioBuffer = await downloadAudioBuffer(youtubeId)
         const result = await model.generateContent([
           {
@@ -112,7 +135,7 @@ export async function POST(req: NextRequest) {
 
   } catch (error: any) {
     console.error('Summarize error:', error)
-    
+
     // Check for specific Gemini errors
     if (error.message?.includes('503')) {
       return NextResponse.json({ error: 'Gemini AI is temporarily unavailable (503). Please try again soon.' }, { status: 503 })
