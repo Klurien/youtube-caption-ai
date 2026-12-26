@@ -1,36 +1,96 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# NovaCap AI — YouTube Caption AI
 
-## Getting Started
+A Next.js app that turns any YouTube video into a structured summary using
+Google Gemini Flash. Paste a URL and get three key takeaways plus a detailed
+Markdown breakdown.
 
-First, run the development server:
+**Live:** [youtube-caption-ai.vercel.app](https://youtube-caption-ai.vercel.app)
+
+## How it works
+
+1. **Cache check** — summaries are stored in TiDB (MySQL-compatible) and
+   returned instantly for repeat requests.
+2. **Transcript extraction** — fetches captions with
+   [`youtube-transcript-api-js`](https://www.npmjs.com/package/youtube-transcript-api-js),
+   with an optional ScrapingBee fallback when `PROXY_API_KEY` is set.
+3. **Summarization** — sends the transcript to Gemini 2.5 Flash with a prompt
+   for 3 key takeaways and a 5-bullet breakdown.
+4. **Audio fallback** — when captions are unavailable, downloads the audio with
+   `yt-dlp` and asks Gemini to summarize it directly.
+5. **Persistence** — stores the video, transcript and summary in the `videos`
+   table (created automatically on first request).
+
+## Stack
+
+- **Web:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS
+- **AI:** Google Gemini (`@google/generative-ai`)
+- **Data:** TiDB Cloud / MySQL via `mysql2`
+- **Media:** `youtube-transcript-api-js`, ScrapingBee, `yt-dlp`
+
+## Local setup
+
+### Prerequisites
+
+- Node.js 20+
+- A [Google AI Studio](https://aistudio.google.com/) API key for Gemini
+- A TiDB Cloud database (or any MySQL-compatible server)
+- `yt-dlp` on your `PATH` for captions-free videos
+
+### Configure environment
+
+Copy `.env.example` to `.env.local` and fill in the values:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Yes | Gemini API key used for summaries |
+| `TIDB_HOST` | Yes | TiDB / MySQL host |
+| `TIDB_PORT` | No | Defaults to `4000` |
+| `TIDB_USER` | Yes | Database user |
+| `TIDB_PASSWORD` | Yes | Database password |
+| `TIDB_DATABASE` | Yes | Database name |
+| `TIDB_SSL_CA` | No | Path to a CA certificate for TLS |
+| `PROXY_API_KEY` | No | ScrapingBee API key for transcript fallback |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Run
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm install
+npm run dev
+```
 
-## Learn More
+Open [http://localhost:3000](http://localhost:3000), paste a YouTube URL and
+click **Summarize**.
 
-To learn more about Next.js, take a look at the following resources:
+### Production
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm run build
+npm start
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## API
 
-## Deploy on Vercel
+`POST /api/summarize`
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Request:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```json
+{ "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }
+```
+
+Response:
+
+```json
+{ "summary": "### Key Takeaways\n...", "cached": false }
+```
+
+## Notes
+
+- Summaries are cached per YouTube video ID.
+- If Gemini returns a 503, the UI reports a temporary service error rather than
+  showing an empty summary.
+- The audio fallback requires `yt-dlp` to be installed on the server.
